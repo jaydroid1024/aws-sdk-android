@@ -235,6 +235,15 @@ public class AWSIotMqttManager {
      */
     private SocketFactory clientSocketFactory;
 
+    /**
+     * Optional externally supplied socket factory. When non-null, the keystore-based TLS factory
+     * creation in {@link AWSIotSslUtility} is skipped and this factory is reused for connect and
+     * reconnect. This allows plugging in an SSLContext whose KeyManager returns an
+     * AndroidKeyStore private key handle plus an in-memory certificate chain, which cannot be
+     * serialized into a generic in-memory KeyStore.
+     */
+    private SocketFactory customSocketFactory;
+
 
     /**
      * Holds cached SocketFactory for non-keystore connect calls on Android versions < 21
@@ -621,6 +630,17 @@ public class AWSIotMqttManager {
     }
 
     /**
+     * Supplies an external {@link SocketFactory} for mTLS. When set to a non-null value, the SDK
+     * does not build its own factory from the provided {@link KeyStore}; the supplied factory is
+     * reused on reconnect. Pass null to revert to the default keystore-based factory.
+     *
+     * @param socketFactory external SSL socket factory.
+     */
+    public void setCustomSocketFactory(SocketFactory socketFactory) {
+        this.customSocketFactory = socketFactory;
+    }
+
+    /**
      * Gets offline message queue. Used for unit tests.
      *
      * @return offline message queue.
@@ -883,6 +903,20 @@ public class AWSIotMqttManager {
     }
 
     /**
+     * Connects using an externally supplied {@link SocketFactory}, bypassing the keystore-based
+     * TLS factory creation in {@link AWSIotSslUtility}. Use this when the private key lives in an
+     * AndroidKeyStore (non-exportable handle) and the certificate chain is held in memory.
+     *
+     * @param socketFactory external SSL socket factory.
+     * @param statusCallback session status callback.
+     */
+    public void connectWithSocketFactory(SocketFactory socketFactory,
+                                          final AWSIotMqttClientStatusCallback statusCallback) {
+        this.customSocketFactory = socketFactory;
+        connect(null, 8883, statusCallback);
+    }
+
+    /**
      * Set Custom {@link MqttPingSender} implementation
      *
      * @param pingSender Custom {@link MqttPingSender} implementation.
@@ -909,7 +943,7 @@ public class AWSIotMqttManager {
                     "API Level 16+ required for TLS 1.2 Mutual Auth");
         }
 
-        if (keyStore == null) {
+        if (keyStore == null && customSocketFactory == null) {
             throw new IllegalArgumentException("keyStore is null");
         }
 
@@ -944,9 +978,14 @@ public class AWSIotMqttManager {
                 }
             }
 
-            final SocketFactory socketFactory = (proxyHost != null) ?
-                    AWSIotSslUtility.getSocketFactoryWithKeyStoreAndProxy(keyStore, portNumber, proxyHost, proxyPort):
-                    AWSIotSslUtility.getSocketFactoryWithKeyStore(keyStore, portNumber) ;
+            final SocketFactory socketFactory;
+            if (customSocketFactory != null) {
+                socketFactory = customSocketFactory;
+            } else if (proxyHost != null) {
+                socketFactory = AWSIotSslUtility.getSocketFactoryWithKeyStoreAndProxy(keyStore, portNumber, proxyHost, proxyPort);
+            } else {
+                socketFactory = AWSIotSslUtility.getSocketFactoryWithKeyStore(keyStore, portNumber);
+            }
 
             final MqttConnectOptions options = new MqttConnectOptions();
 
